@@ -3,11 +3,44 @@
  * node sim/cli.js validate [rounds]   exact engine vs Monte Carlo, several rule sets
  * node sim/cli.js count [rounds]      what Hi-Lo counting is actually worth
  */
-import { freshShoe, roundEV, strategyChart, withRules, dealerOutcomes, OUTCOMES, handTotal } from '../src/engine.js';
-import { simulate, makeShoe, rng } from './table.js';
+import { freshShoe, roundEV, strategyChart, withRules, dealerOutcomes, OUTCOMES, handTotal, RANKS, valueOf } from '../src/engine.js';
+import * as G from '../src/game.js';
+import { simulate, decide, rng } from './table.js';
 
 const [cmd = 'validate', arg] = process.argv.slice(2);
 const pct = (x, d = 2) => `${(100 * x).toFixed(d)}%`;
+
+const V = RANKS.map(valueOf);
+const MOVE = { H: 'hit', S: 'stand', D: 'double', P: 'split', R: 'surrender' };
+
+/**
+ * Basic strategy through the playable table in src/game.js (the one the page deals).
+ * `cut` 0 reshuffles before every round, which makes it comparable with the exact full-shoe value.
+ */
+function playTable(R, chart, rounds, seed, cut = 0) {
+  const random = rng(seed);
+  const g = G.newGame(R, { cut, random });
+  let sum = 0;
+  let sq = 0;
+  for (let i = 0; i < rounds; i++) {
+    G.deal(g, 1, { random });
+    while (g.round.phase !== 'done') {
+      if (g.round.phase === 'insurance') {
+        G.act(g, 'noInsurance', { random });
+        continue;
+      }
+      const r = g.round;
+      const h = r.hands[r.active];
+      const move = MOVE[decide(h.cards.map((c) => V[c]), V[r.dealer[0]], R, chart, h.split)];
+      if (!G.legal(g).includes(move)) throw new Error(`table refused ${move}: the chart and the table disagree on the rules`);
+      G.act(g, move, { random });
+    }
+    sum += g.round.net;
+    sq += g.round.net ** 2;
+  }
+  const mean = sum / rounds;
+  return { mean, se: Math.sqrt((sq / rounds - mean * mean) / rounds) };
+}
 
 function validate(rounds = 20_000_000) {
   console.log(`Exact engine vs ${rounds.toLocaleString()} simulated rounds (reshuffled every round)\n`);
@@ -25,6 +58,18 @@ function validate(rounds = 20_000_000) {
     const z = (sim.evPerRound - exact) / sim.se;
     console.log(
       `${name.padEnd(36)} exact ${pct(exact, 3).padStart(8)}   sim ${pct(sim.evPerRound, 3).padStart(8)} ± ${pct(sim.se, 3)}   z=${z.toFixed(2)}`,
+    );
+  }
+
+  // The playable table the page deals (src/game.js): same rules and chart, a whole shoe shuffled every round.
+  const tableRounds = Math.max(1, Math.round(rounds / 20)); // a full shuffle per round is the slow part
+  console.log(`\nPlayable table (src/game.js), ${tableRounds.toLocaleString()} rounds each, whole shoe shuffled every round`);
+  for (const [name, rules] of sets) {
+    const R = withRules(rules);
+    const exact = roundEV(freshShoe(R.decks), R);
+    const t = playTable(R, strategyChart(R), tableRounds, 9);
+    console.log(
+      `${name.padEnd(36)} exact ${pct(exact, 3).padStart(8)}   table ${pct(t.mean, 3).padStart(8)} ± ${pct(t.se, 3)}   z=${((t.mean - exact) / t.se).toFixed(2)}`,
     );
   }
 

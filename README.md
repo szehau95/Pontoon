@@ -1,9 +1,10 @@
 # Pontoon
 
-An exact, shoe-aware blackjack / pontoon solver: tap in the cards as they are dealt and it shows the
-expected value of every option, where the dealer will finish, the real odds of the next card, the
-Hi-Lo count and your edge on the next hand. Plus a Monte Carlo table simulator that checks the maths
-and measures what card counting is actually worth.
+An exact, shoe-aware blackjack / pontoon solver with a playable table. Play hands dealt from a
+shuffled shoe under the rules you choose (a double gets exactly one card) while it shows the expected
+value of every option, where the dealer will finish, the real odds of the next card, the Hi-Lo count
+and your edge on the next hand. Or tap in the cards from a real table and it tracks that shoe instead.
+Plus a Monte Carlo simulator that checks the maths and measures what card counting is actually worth.
 
 No machine learning is involved, and none is needed. Blackjack is small enough to solve exactly by
 enumerating every way the remaining cards can come out.
@@ -33,8 +34,8 @@ what's left. A bigger model can't change that.
 
 | Layer | What it does | Here |
 |---|---|---|
-| 1. Card capture | Turn the table into card ranks | Manual tap / keyboard entry |
-| 2. Shoe state | Track every card seen; remaining composition; Hi-Lo count | `app.js` (append-only log, undo) |
+| 1. Card capture | Turn the table into card ranks | Manual tap / keyboard entry, or the simulated shoe |
+| 2. Shoe state | Track every card seen; remaining composition; Hi-Lo count | `src/game.js` (simulated table), `app.js` (tracking log, undo) |
 | 3. Solver | Exact EV of stand / hit / double / split / surrender; dealer outcome odds; next-round edge | `src/engine.js` |
 | 4. Display | The overlay: verdict, EV bars, dealer odds, count | `index.html` |
 
@@ -42,11 +43,34 @@ Layer 1 is deliberately manual. Wiring software into a real-money table breaks e
 (accounts closed, winnings confiscated). Using a device at a land-based table is a crime in many
 places, e.g. Nevada.
 
+## The simulated table (`src/game.js`)
+
+The page opens on a live table: one seat, play money, and a shoe shuffled with the browser's
+cryptographic random numbers. Every rule in the rules panel is enforced:
+
+| Rule | What the table does |
+|---|---|
+| Double | Doubles the stake and deals **exactly one card**; the hand is then finished. Allowed on any two cards, 9–11, 10–11 or never; after a split only with double-after-split |
+| Split | A pair splits once (any two ten-value cards count). Each hand gets its second card when it is played. Split aces get one card each, and 21 after a split pays 1:1, not 3:2 |
+| Surrender | Late surrender on the first two cards of an unsplit hand: half the bet back |
+| Dealer | Stands or hits soft 17. With a hole card, the dealer peeks under an A or 10, and a blackjack ends the round taking only the original bet. With no hole card, the second card comes after you play and a blackjack also takes doubles and splits, unless original-bet-only is on |
+| Insurance | Insurance, or even money with a blackjack, offered against an ace before the peek |
+| Payouts | Blackjack 3:2, 6:5 or 1:1 |
+| Shoe | 1–8 decks, reshuffled at the cut card (50, 66, 75 or 80% dealt). Rule changes apply from the next deal |
+
+While you play it shows the exact best play for the cards left (or hides it, for practice). It
+scores every choice against that best play: the share matched and the expected money given up. It
+can auto-play the best moves and size bets from the Hi-Lo true count (1–8 units). Keyboard: H S D P R,
+I/N/E for insurance, Enter to deal.
+
+Tracking mode has a Double button too: the doubled hand takes exactly one more card and then closes,
+as do split aces after their one card.
+
 ## Quick start
 
 ```bash
-npm test                     # 9 tests, ~1 s
-npm run validate             # exact engine vs 20M simulated rounds per rule set (~35 s)
+npm test                     # 21 tests, ~1.5 s
+npm run validate             # exact engine vs 20M simulated rounds per rule set, plus the playable table (~80 s)
 npm run count                # what Hi-Lo counting is worth under different conditions (~35 s)
 npm start                    # serve the app at http://localhost:8000 (needs a web server: ES modules + worker)
 ```
@@ -86,6 +110,34 @@ The generated chart matches published 6-deck basic strategy cell for cell, and i
 H17 / surrender changes (11 v A double, 8-8 v A surrender, A7 v 2 double, and so on). Dealer odds
 with card removal agree with simulation (all |z| < 2.1).
 
+The playable table is checked separately, since it is the code that actually deals the page's hands:
+
+- `test/game.test.js` stacks the shoe and checks every rule. It covers the one-card double and the
+  doubled stake, no resplits, split aces, double after split, surrender, the peek, insurance and even
+  money, 3:2 against 6:5, S17 against H17, no-hole-card games with and without OBO, and cut-card
+  reshuffles with no card lost.
+- A statistical test fixes the first three cards of a single deck, shuffles the rest 40,000 times
+  per case, and checks the table's average result against the solver's exact EV. The cases are 11
+  against a 6 or a 10 (peek, no hole card, OBO), split aces, and 16 against a 10.
+- Breaking a rule on purpose fails the tests: two cards on a double, an unchanged stake, OBO
+  ignored, H17 ignored, or a split 21 paid as a blackjack.
+- Full rounds of basic strategy through the table, with the whole shoe shuffled every round
+  (`npm run validate` runs 1M of these per rule set; below is 12M):
+
+| Rules | Exact | Playable table, 12M rounds |
+|---|---|---|
+| 8 decks, S17, DAS, peek, 3:2 | −0.487% | −0.513% ± 0.033% |
+| 6 decks, H17, DAS, late surrender | −0.585% | −0.558% ± 0.033% |
+| 6 decks, S17, no hole card | −0.570% | −0.555% ± 0.033% |
+| 1 deck, H17, 6:5, double 10–11 | −1.747% | −1.755% ± 0.031% |
+
+Dealing to a cut card instead of shuffling every round costs a little more. In single deck,
+reshuffling after 22 of 52 cards gave −1.89% ± 0.02% against −1.75% over 32M rounds, with the
+table and the independent simulator agreeing. This is the cut-card effect. When the early rounds use
+up the big cards, they use few cards, so an extra round is dealt from the small-card-rich rest of the
+deck. When they use up the small cards, the cut card comes sooner and the ten-rich rest is never
+played. At 6–8 decks the effect was lost in the noise.
+
 ## What counting is actually worth
 
 `npm run count`: 20,000,000 rounds per line, one seat, basic strategy, Hi-Lo bet ramp of
@@ -109,6 +161,8 @@ exactly what operators flag.
   five-card trick, and pontoon paid 2:1. Australian casino pontoon follows Spanish-21-style rules.
   Neither is modelled yet; the engine's rule set is ordinary blackjack.
 - No resplits (split once only). This costs about 0.03–0.05% versus "resplit to 4" games.
+- The simulated table seats one player. At a full table other seats use cards too, which changes
+  how many rounds a shoe lasts but not the odds of any one hand.
 - Insurance is shown as its own decision (take it when tens are more than 1/3 of the cards left)
   and is not included in the next-hand edge.
 - **Poker** needs different machinery: game-theory-optimal strategies via counterfactual regret
