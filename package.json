@@ -1,0 +1,17 @@
+{
+  "name": "pontoon",
+  "version": "1.0.0",
+  "description": "Exact, shoe-aware blackjack / pontoon solver with a phone-friendly table UI and a Monte Carlo simulator",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "validate": "node sim/cli.js validate",
+    "count": "node sim/cli.js count",
+    "start": "python3 -m http.server 8000"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}

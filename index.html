@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pontoon solver</title>
+<meta name="claude:search" content="A blackjack and pontoon trainer: play a simulated table dealt from a shuffled shoe under the rules you pick, where a double gets exactly one card, while an exact solver shows the best play, win and loss odds, dealer odds, next-card odds, the Hi-Lo count and the edge. Each choice is scored against the best play, and it can auto-play or bet with the count. A second mode tracks a real table from cards you tap in. Burgundy card-table design with playing cards, big action buttons, bet controls and a basic-strategy chart.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#ffffff,#130a0c);--ink:light-dark(#1c1215,#f6eef0);--muted:light-dark(#6e5d61,#b9a7ab);
+  --line:light-dark(#eee5e7,#2f1d22);--soft:light-dark(#faf5f6,#1c1013);
+  --felt:light-dark(#76202f,#561623);--felt2:light-dark(#5a1421,#3d0e18);
+  --bar:light-dark(#76202f,#d0647a);--gold:#ffc83d;--goldsoft:light-dark(#fff1c7,#3d2f0c);
+  --pos:light-dark(#0b7a68,#41c9ad);--neg:light-dark(#c23a2f,#ff7d6e);
+  --sCell:light-dark(#f4dfe3,#4a1a25);--dCell:light-dark(#ffe6a0,#5b4410);--pCell:light-dark(#cdeee6,#0f4a40);--rCell:light-dark(#e7e2e3,#3a3235)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%;scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+[hidden]{display:none!important}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.band{padding-block:clamp(20px,3.5vw,44px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2,.disp{font-family:"Barlow Condensed",Inter,system-ui,sans-serif;font-weight:700;line-height:1.05;margin:0}
+h1{font-size:clamp(34px,5vw,50px)}
+h2{font-size:25px;margin-bottom:10px}
+p{margin:0}
+.muted{color:var(--muted)}
+.small{font-size:14px}
+
+/* header */
+.top{padding-bottom:16px}
+.top .wrap{display:flex;flex-wrap:wrap;gap:6px 24px;align-items:end;justify-content:space-between}
+.top p{max-width:62ch;color:var(--muted)}
+.intro{display:grid;gap:6px}
+.modes{display:inline-flex;gap:4px;background:var(--soft);border:1px solid var(--line);padding:4px;border-radius:12px}
+.modes button{min-height:44px;padding:0 16px;border:0;border-radius:9px;background:transparent;font-weight:600;font-size:15px}
+.modes button[aria-checked=true]{background:var(--felt);color:#fff6f1}
+body[data-mode=play] .track-only,body[data-mode=track] .play-only{display:none!important}
+
+/* felt */
+.felt{background:radial-gradient(130% 100% at 30% 0%,var(--felt) 0%,var(--felt2) 100%);color:#fff6f1}
+.felt .wrap{display:grid;gap:18px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:880px){.felt .wrap{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)}.pad{grid-column:1/-1}}
+.table{display:grid;gap:16px;align-content:start}
+.seat .lab{font-size:14px;color:#f3d9d4;margin-bottom:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}
+.seat .lab b{font-weight:600;color:#fff6f1}
+.cards{display:flex;gap:8px;flex-wrap:wrap;min-height:clamp(64px,15vw,90px)}
+.card{--cw:clamp(46px,11vw,64px);width:var(--cw);aspect-ratio:5/7;background:#fffdfb;color:#1c1215;border-radius:8px;display:grid;place-items:center;
+  font:700 clamp(24px,5.4vw,34px)/1 "Barlow Condensed",sans-serif;position:relative;box-shadow:0 2px 0 rgba(0,0,0,.28),0 10px 18px -6px rgba(0,0,0,.45)}
+.card::before{content:attr(data-r);position:absolute;top:4px;left:6px;font-size:13px}
+.card.back{background:repeating-linear-gradient(45deg,#9b2c40 0 5px,#82202f 5px 10px);border:3px solid #fffdfb}
+.card.back::before{content:none}
+.card.slot{background:transparent;border:2px dashed rgba(255,246,241,.35);box-shadow:none}
+.card.side{transform:rotate(90deg);margin-inline:calc(var(--cw)*.2)}
+.card.new{animation:deal .3s ease-out both}
+.card.side.new{animation-name:dealside}
+@keyframes deal{from{opacity:0;transform:translateY(-14px)}}
+@keyframes dealside{from{opacity:0;transform:rotate(90deg) translateX(-14px)}}
+.hands{display:flex;gap:18px;flex-wrap:wrap;margin-left:-8px}
+.hand{padding:6px;border-radius:12px;border:2px solid transparent}
+.hand.on{border-color:var(--gold)}
+.hand .tot{font:700 20px/1 "Barlow Condensed",sans-serif;margin-top:6px;color:#fff6f1;min-height:20px}
+.hand .hb{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px;font-size:13px;color:#f3d9d4}
+.res{padding:1px 8px;border-radius:99px;font-weight:700;font-size:13px}
+.res.w{background:var(--gold);color:#2b0d14}.res.l{background:rgba(0,0,0,.35);color:#fff6f1}.res.p{background:rgba(255,246,241,.2);color:#fff6f1}
+.bank{font-size:14px;color:#f3d9d4}
+.bank b{color:#fff6f1;font-weight:600}
+.others{font-size:14px;color:#f3d9d4}
+.others b{color:#fff6f1;font-weight:600}
+.sample{font-size:13px;color:#f3d9d4}
+
+.verdict{background:rgba(20,4,8,.32);border-radius:18px;padding:18px 20px;display:grid;gap:6px;align-content:center;min-height:180px}
+.verdict .vl{font-size:14px;color:#f3d9d4}
+.vact{font:700 clamp(54px,10vw,92px)/.92 "Barlow Condensed",sans-serif;color:var(--gold)}
+.vact.dim{color:#fff6f1;font-size:clamp(30px,6vw,44px);line-height:1.05}
+.vact.lose{color:#fff6f1}
+.vev{font:600 20px/1.2 Inter,sans-serif}
+.vsub{font-size:14px;color:#f3d9d4}
+.busy .vact,.busy .vev,.fig.busy b{opacity:.5}
+
+.pad{display:grid;gap:12px}
+.tbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.targets{display:flex;gap:4px;background:rgba(0,0,0,.24);padding:4px;border-radius:12px}
+.targets button{min-height:44px;padding:0 14px;border:0;border-radius:9px;background:transparent;color:#fff6f1;font-weight:600;font-size:15px}
+.targets button[aria-checked=true]{background:var(--gold);color:#2b0d14}
+.keys{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}
+@media(min-width:720px){.keys{grid-template-columns:repeat(13,minmax(0,1fr))}}
+.key{min-height:60px;border:0;border-radius:10px;background:#fffdfb;color:#1c1215;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+  box-shadow:0 2px 0 rgba(0,0,0,.32);font:700 24px/1 "Barlow Condensed",sans-serif}
+.key small{font:500 12px/1 Inter,sans-serif;color:#7a676b}
+.key:active{transform:translateY(1px);box-shadow:0 1px 0 rgba(0,0,0,.32)}
+.key:disabled{opacity:.35;cursor:not-allowed}
+.ctl{display:flex;flex-wrap:wrap;gap:8px}
+.ctl button{min-height:44px;padding:0 16px;border-radius:10px;border:1.5px solid rgba(255,246,241,.55);background:transparent;color:#fff6f1;font-weight:600;font-size:15px}
+.ctl button:disabled{opacity:.4;cursor:not-allowed}
+.ctl .go{background:#fff6f1;color:#5a1421;border-color:#fff6f1}
+.hint{font-size:13px;color:#f3d9d4}
+.tnote{font-size:14px;color:#ffe08a}
+.tnote:empty{display:none}
+.acts{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px}
+.acts button{min-height:60px;border:0;border-radius:12px;background:#fffdfb;color:#1c1215;font:700 25px/1 "Barlow Condensed",sans-serif;box-shadow:0 2px 0 rgba(0,0,0,.32)}
+.acts button small{display:block;font:500 12px/1 Inter,sans-serif;color:#7a676b;margin-top:5px}
+.acts button.best{box-shadow:0 0 0 3px var(--gold),0 2px 0 rgba(0,0,0,.32)}
+.acts button:disabled{opacity:.35;cursor:not-allowed}
+.acts .deal{background:var(--gold);color:#2b0d14}
+.acts .deal small{color:#5a4210}
+.betbar{display:flex;flex-wrap:wrap;gap:6px 20px;align-items:center}
+.bet{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.bet b{font:700 28px/1 "Barlow Condensed",sans-serif;min-width:2.4ch;text-align:center;font-variant-numeric:tabular-nums}
+.bet button,.stats button{min-width:44px;min-height:44px;border-radius:10px;border:1.5px solid rgba(255,246,241,.55);background:transparent;color:#fff6f1;font-weight:600;font-size:18px}
+.stats button{font-size:15px;padding:0 14px}
+.bet button:disabled{opacity:.4;cursor:not-allowed}
+.betnote{font-size:13px;color:#f3d9d4}
+.tog{display:flex;gap:8px;align-items:center;min-height:44px;font-size:15px}
+.autogrp{display:flex;gap:10px;align-items:center}
+.tog input{width:20px;height:20px;accent-color:var(--gold)}
+.felt select{min-height:44px;border-radius:10px;border:1.5px solid rgba(255,246,241,.45);background:rgba(0,0,0,.22);color:#fff6f1;padding:0 10px;font-size:16px}
+.felt option{color:#1c1215;background:#fffdfb}
+.fb{font-size:15px;min-height:1.55em}
+.fb b{font-weight:700}
+.fb.ok b{color:var(--gold)}
+.fb.bad b{color:#ffb3a7}
+.stats{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:14px;color:#f3d9d4}
+.stats b{color:#fff6f1;font-weight:600}
+@media(hover:none),(max-width:719px){.hint,.acts button small{display:none}}
+@media(max-width:719px){.lft{display:none}}
+
+/* analysis */
+.grid{display:grid;gap:28px 40px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+.grid section{border-top:2px solid var(--ink);padding-top:12px}
+.row{display:grid;grid-template-columns:6.2em minmax(0,1fr) 4.6em;gap:10px;align-items:center;padding:7px 6px;border-radius:8px}
+.row.best{background:var(--goldsoft)}
+.row .nm{font-weight:600}
+.row .val{text-align:end;font-variant-numeric:tabular-nums;font-weight:600}
+.row .sub{grid-column:2/-1;font-size:13px;color:var(--muted);margin-top:-4px}
+.row .you{font-size:12px;font-weight:600;color:var(--muted);margin-left:6px}
+.cap{font-size:14px;color:var(--muted);margin-bottom:6px}
+.track{height:12px;background:var(--line);border-radius:6px;position:relative;overflow:hidden}
+.track i{position:absolute;top:0;bottom:0;border-radius:6px}
+.track.div::after{content:"";position:absolute;left:50%;top:-2px;bottom:-2px;width:2px;background:var(--muted)}
+.pos{background:var(--pos)}.neg{background:var(--neg)}.ink{background:var(--bar)}
+.cols{display:grid;grid-template-columns:repeat(13,minmax(0,1fr));gap:4px;align-items:end;height:150px;padding-top:8px}
+.col{display:flex;flex-direction:column;align-items:center;justify-content:end;height:100%;gap:4px}
+.col i{display:block;width:100%;max-width:26px;background:var(--bar);border-radius:4px 4px 0 0}
+.col span{font:700 16px/1 "Barlow Condensed",sans-serif}
+.col em{font-style:normal;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.figs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.fig b{display:block;font:700 40px/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.fig span{font-size:14px;color:var(--muted)}
+.fig.key1 b{color:var(--neg)}
+.fig.key1.up b{color:var(--pos)}
+.note{font-size:14px;color:var(--muted);margin-top:12px}
+.note b{color:var(--ink)}
+
+/* rules */
+.rules{display:grid;gap:12px 18px;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
+.rules label{display:grid;gap:4px;font-size:14px;color:var(--muted)}
+.rules select{min-height:44px;font-size:16px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);padding:0 10px}
+.rules .chk{display:flex;align-items:center;gap:10px;min-height:44px;color:var(--ink);font-size:15px}
+.rules .chk input{width:22px;height:22px;accent-color:#76202f}
+
+/* chart */
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;font-variant-numeric:tabular-nums}
+.chart th,.chart td{width:2.6em;height:30px;text-align:center;font-size:14px;border:1px solid var(--bg)}
+.chart th{font-weight:600;color:var(--muted)}
+.chart th[scope=row]{width:4.4em;text-align:start;padding-left:6px;color:var(--ink)}
+.chart tr.gap th{padding-top:14px;text-align:start;font:700 18px/1 "Barlow Condensed",sans-serif;color:var(--ink)}
+.chart td{font-weight:600}
+.c-S{background:var(--sCell)}.c-D{background:var(--dCell)}.c-P{background:var(--pCell)}.c-R{background:var(--rCell)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px;color:var(--muted);margin-top:12px}
+.legend i{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:6px}
+
+.foot{background:var(--soft)}
+.foot .wrap{display:grid;gap:10px;max-width:900px;margin:0;font-size:15px}
+.foot h2{font-size:22px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body data-mode="play">
+<header class="band top">
+  <div class="wrap">
+    <div class="intro">
+      <h1>Pontoon solver</h1>
+      <p class="play-only">A shuffled shoe dealt under your table rules. A double gets exactly one card. The solver works out the best play from the cards left.</p>
+      <p class="track-only">Tap each card as it is dealt. Every figure is exact probability over the cards still in the shoe.</p>
+    </div>
+    <div class="modes" role="radiogroup" aria-label="Mode">
+      <button role="radio" data-m="play">Simulated table</button>
+      <button role="radio" data-m="track">Track a real table</button>
+    </div>
+  </div>
+</header>
+
+<main>
+<section class="band felt" aria-label="Table">
+  <div class="wrap">
+    <div class="table">
+      <div class="seat">
+        <div class="lab"><b>Dealer</b><span id="dNote"></span></div>
+        <div class="cards" id="dCards"></div>
+      </div>
+      <div class="seat">
+        <div class="lab"><b>You</b><span id="hNote"></span></div>
+        <div class="hands" id="hands"></div>
+      </div>
+      <p class="others track-only">Other cards this round: <b id="others">none</b></p>
+      <p class="sample track-only" id="sample" hidden>Sample hand loaded: you hold 2-8 against a dealer 5 in a 4-deck shoe. New shoe clears it.</p>
+      <p class="bank play-only" id="bank"></p>
+    </div>
+
+    <div class="verdict" id="verdict" aria-live="polite">
+      <p class="vl" id="vLabel">Best play</p>
+      <p class="vact" id="vAct">…</p>
+      <p class="vev" id="vEv"></p>
+      <p class="vsub" id="vSub"></p>
+    </div>
+
+    <div class="pad play-only">
+      <div class="acts" id="acts"></div>
+      <div class="betbar">
+        <div class="bet"><span>Bet</span><button id="betDn" aria-label="Lower the bet">−</button><b id="betV">10</b><button id="betUp" aria-label="Raise the bet">+</button><span class="betnote" id="betNote"></span></div>
+        <label class="tog"><input type="checkbox" id="hints">Show best play</label>
+        <label class="tog"><input type="checkbox" id="cbet">Bet with the count</label>
+        <span class="autogrp"><label class="tog"><input type="checkbox" id="auto">Auto-play</label>
+        <select id="speed" aria-label="Speed"><option value="slow">Slow</option><option value="normal">Normal</option><option value="fast">Fast</option></select></span>
+      </div>
+      <p class="fb" id="fb" aria-live="polite"></p>
+      <div class="stats"><span id="stats"></span><button id="bReset">New session</button></div>
+      <p class="hint">Keyboard: H hit · S stand · D double · P split · R surrender · I insurance · N no insurance · E even money · Enter deal</p>
+    </div>
+
+    <div class="pad track-only">
+      <div class="tbar">
+        <div class="targets" role="radiogroup" aria-label="Next card goes to">
+          <button id="tH" role="radio" data-t="h">My hand</button>
+          <button id="tD" role="radio" data-t="d">Dealer</button>
+          <button id="tO" role="radio" data-t="o">Other seats</button>
+        </div>
+        <p class="hint">Keyboard: A 2–9, 0/T J Q K · H D O to switch · X double · Backspace undo · N new round</p>
+      </div>
+      <div class="keys" id="keys"></div>
+      <div class="ctl">
+        <button id="bUndo">Undo</button>
+        <button id="bDouble">Double</button>
+        <button id="bSplit">Split</button>
+        <button id="bNext">Next hand</button>
+        <button id="bRound" class="go">New round</button>
+        <button id="bShoe">New shoe</button>
+      </div>
+      <p class="tnote" id="tNote" aria-live="polite"></p>
+    </div>
+  </div>
+</section>
+
+<section class="band" aria-label="Analysis">
+  <div class="wrap grid">
+    <section>
+      <h2>Every option, exact EV</h2>
+      <div id="opts"><p class="muted">Add your cards and the dealer's upcard.</p></div>
+      <p class="note">EV per unit bet with perfect play afterwards. Doubles and splits count the extra stake.</p>
+    </section>
+    <section>
+      <h2>Where the dealer finishes</h2>
+      <div id="dealer"><p class="muted">Needs the dealer's upcard.</p></div>
+      <p class="note" id="dealerNote"></p>
+    </section>
+    <section>
+      <h2>Next card odds</h2>
+      <div class="cols" id="next"></div>
+      <p class="note" id="nextNote"></p>
+    </section>
+    <section>
+      <h2>Count and shoe edge</h2>
+      <div class="figs">
+        <div class="fig"><b id="rc">0</b><span>Hi-Lo running count</span></div>
+        <div class="fig"><b id="tc">0.0</b><span>True count</span></div>
+        <div class="fig"><b id="left">0</b><span>Cards left · <span id="pen"></span></span></div>
+        <div class="fig key1" id="edgeFig"><b id="edge">…</b><span id="edgeLab">Your edge next hand</span></div>
+      </div>
+      <p class="note" id="insNote"></p>
+    </section>
+  </div>
+</section>
+
+<section class="band" aria-label="Rules" style="background:var(--soft)">
+  <div class="wrap">
+    <h2>Table rules</h2>
+    <p class="muted small" style="margin-bottom:14px"><span class="play-only">On the simulated table a change applies from the next deal, and a different number of decks starts a new shoe.</span><span class="track-only">Changing the number of decks keeps the shoe if every card seen still fits.</span></p>
+    <div class="rules">
+      <label>Preset<select id="preset"></select></label>
+      <label>Decks<select id="decks"><option>1</option><option>2</option><option>4</option><option>6</option><option>8</option></select></label>
+      <label>Dealer on soft 17<select id="h17"><option value="0">Stands (S17)</option><option value="1">Hits (H17)</option></select></label>
+      <label>Blackjack pays<select id="bj"><option value="1.5">3 to 2</option><option value="1.2">6 to 5</option><option value="1">1 to 1</option></select></label>
+      <label>Double down on<select id="dbl"><option value="any">Any two cards</option><option value="9-11">9, 10 or 11</option><option value="10-11">10 or 11</option><option value="none">Not allowed</option></select></label>
+      <label class="play-only">Reshuffle after<select id="cut"><option value="0.5">50% of the shoe is dealt</option><option value="0.66">66% is dealt</option><option value="0.75">75% is dealt</option><option value="0.8">80% is dealt</option></select></label>
+      <label>Dealer hole card<select id="peek"><option value="1">Dealer peeks under A and 10</option><option value="0">No hole card (European)</option></select></label>
+      <label class="chk"><input type="checkbox" id="das">Double after split</label>
+      <label class="chk"><input type="checkbox" id="spl">Pairs can be split (once)</label>
+      <label class="chk"><input type="checkbox" id="sur">Late surrender</label>
+      <label class="chk" id="oboWrap"><input type="checkbox" id="obo">Lose original bet only to dealer blackjack</label>
+    </div>
+  </div>
+</section>
+
+<section class="band" aria-label="Basic strategy">
+  <div class="wrap">
+    <h2>Basic strategy for these rules</h2>
+    <p class="muted small" style="margin-bottom:12px">Worked out by the same solver from a full shoe; the live panel above adjusts for the cards already gone.</p>
+    <div class="scroll"><table class="chart" id="chart"></table></div>
+    <div class="legend">
+      <span><i style="background:var(--line)"></i>H hit</span><span><i class="c-S"></i>S stand</span>
+      <span><i class="c-D"></i>D double, else hit · Ds double, else stand</span><span><i class="c-P"></i>P split</span>
+      <span><i class="c-R"></i>R surrender, else hit · Rs else stand · Rp else split</span>
+    </div>
+  </div>
+</section>
+
+<footer class="band foot">
+  <div class="wrap">
+    <h2>How the numbers are made</h2>
+    <p>The dealer's finishing totals are enumerated exactly, drawing without replacement from the unseen cards, and re-solved after every card you could draw. Your options are then valued by recursion with best play at each step. Splits are valued as two independent hands with no resplitting. Edge for the next hand sums every possible deal.</p>
+    <p>The simulated table deals from a shoe shuffled with your browser’s cryptographic random numbers and reshuffles at the cut card. A double doubles the stake and gets exactly one card. Pairs split once, and split aces get one card each. Without a hole card, a dealer blackjack also takes doubled and split bets unless the original-bet-only rule is on. Bets are play money.</p>
+    <p class="muted">In tracking mode, cards are entered by hand. The odds of the next card come only from what is left in the shoe; nothing can predict a hole card beyond that.</p>
+  </div>
+</footer>
+</main>
+
+<script type="module" src="./app.js"></script>
+</body>
+</html>
